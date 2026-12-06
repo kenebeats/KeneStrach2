@@ -1,0 +1,54 @@
+name: Windows VST3
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -A x64
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Unit tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Validate VST3 with pluginval (strictness 10)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip -OutFile pluginval.zip
+          Expand-Archive pluginval.zip -DestinationPath pluginval
+          $plugin = Resolve-Path "build/KeneScratchGenerator_artefacts/Release/VST3/KENE Scratch Generator.vst3"
+          $p = Start-Process -FilePath pluginval/pluginval.exe -ArgumentList "--strictness-level 10 --timeout-ms 300000 --skip-gui-tests --validate `"$plugin`"" -Wait -PassThru -NoNewWindow -RedirectStandardOutput pluginval.log
+          Get-Content pluginval.log
+          exit $p.ExitCode
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $find = { Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 }
+          if (-not (& $find)) { choco install innosetup -y --no-progress }
+          $iscc = & $find
+          & $iscc.FullName Installer\KENE_Setup.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KENE_Setup
+          path: Installer/Output/KENE_Setup.exe
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KENE_VST3
+          path: build/KeneScratchGenerator_artefacts/Release/VST3/
+          if-no-files-found: error
